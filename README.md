@@ -106,3 +106,7 @@ tests. With a Supabase `DATABASE_URL` the server does not change the schema on i
 - `shared/`: all the money logic, used by both the browser and the server so there's one set of numbers. `reducer.ts` holds every change; `engine.ts` classifies each transaction (spending, income, refund, transfer, repayment) and is the only place totals come from; `recurring.ts` finds bills and subscriptions; `statement.ts` reads statements; `planning.ts` has safe-to-spend, runway and the 1,000-run shortfall simulation; plus `credit.ts`, `insights.ts`, `splits.ts`, `csv.ts`, `demo.ts`.
 - `server/`: Express. `db.ts` (Supabase Postgres, or embedded Postgres locally), `auth.ts` (Supabase Auth + sessions, lock, passkeys), `plaid.ts`, `ai.ts`, `coach.ts`, `statement.ts`.
 - `src/`: React site. Pages: Home, Spending, Activity (with Review and Insights), Plan (safe to spend, bills calendar, what-if, shortfall risk, budgets, credit cards), Split, Coach, Settings.
+
+## License
+
+Copyright © 2026 Hardik Gupta. All rights reserved. This code is shared for viewing as a portfolio project; it may not be copied, modified, distributed or used without written permission. See [LICENSE](LICENSE).
