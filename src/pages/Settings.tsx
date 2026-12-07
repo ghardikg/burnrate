@@ -11,6 +11,8 @@ import { CAT } from "../../shared/categories";
 import { emptyState, type AppState } from "../../shared/types";
 import { fmtMoney, fmtDate } from "../../shared/util";
 import { FeatureTip, useTips } from "../components/Tour";
+import { ConnectBankSheet, DisconnectSheet, DeleteAccountSheet, useAiConsent, AiDisclosure } from "../components/Disclosures";
+import { Link } from "react-router-dom";
 
 interface PlaidItem { id: string; institution: string; status: string; error: string | null; last_sync: number | null }
 
@@ -29,13 +31,16 @@ export function Settings() {
   const [backup, setBackup] = useState(false);
   const [restore, setRestore] = useState(false);
   const [del, setDel] = useState(false);
+  const [connect, setConnect] = useState<null | { itemId?: string }>(null);
+  const [disconnect, setDisconnect] = useState<null | { id: string; institution: string }>(null);
+  const [pendingRevocations, setPendingRevocations] = useState(0);
 
-  const loadItems = () => mode === "user" && config.plaid && api<{ items: PlaidItem[] }>("/plaid/status").then((r) => setItems(r.items)).catch(() => {});
+  const loadItems = () => mode === "user" && api<{ items: PlaidItem[]; pendingRevocations: number }>("/plaid/status").then((r) => { setItems(r.items); setPendingRevocations(r.pendingRevocations ?? 0); }).catch(() => {});
   useEffect(() => { void loadItems(); }, [mode, config.plaid]); // eslint-disable-line
   useEffect(() => { setBuffer(centsToInput(state.settings.bufferCents)); }, [state.settings.bufferCents]);
   useEffect(() => {
     const id = params.get("reconnect");
-    if (id) void openPlaid({ itemId: id, onDone: async (msg) => { await reload(); await loadItems(); toast(msg); }, onError: (e) => toast(e) });
+    if (id) setConnect({ itemId: id });
   }, [params]); // eslint-disable-line
   useEffect(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, []);
 
@@ -100,19 +105,25 @@ export function Settings() {
                   <div key={it.id} className="row between wrap">
                     <div><div className="bold">{it.institution}</div><div className="small muted">{it.status === "ok" ? (it.last_sync ? `Synced ${new Date(it.last_sync).toLocaleString()}` : "Connected") : it.status === "login_required" ? "Needs you to log in again" : it.error ?? "Error"}</div></div>
                     <div className="row">
-                      {it.status !== "ok" && <button className="btn btn-primary btn-sm" onClick={() => openPlaid({ itemId: it.id, onDone: async (msg) => { await reload(); await loadItems(); toast(msg); }, onError: toast })}>Reconnect</button>}
-                      <button className="btn btn-text btn-sm" onClick={async () => { if (!confirm(`Disconnect ${it.institution}? Its accounts and transactions are removed from BurnRate.`)) return; await api("/plaid/remove", { itemId: it.id }); await reload(); await loadItems(); }}>Disconnect</button>
+                      {it.status !== "ok" && it.status !== "removing" && <button className="btn btn-primary btn-sm" onClick={() => setConnect({ itemId: it.id })}>Reconnect</button>}
+                      <button className="btn btn-text btn-sm" onClick={() => setDisconnect({ id: it.id, institution: it.institution })}>Disconnect</button>
                     </div>
                   </div>
                 ))}
                 <div className="row wrap">
-                  <button className="btn btn-primary btn-sm" onClick={() => openPlaid({ onDone: async (msg) => { await reload(); await loadItems(); toast(msg); }, onError: toast })}><I.Landmark size={16} /> Connect a bank</button>
+                  <button className="btn btn-primary btn-sm" onClick={() => setConnect({})}><I.Landmark size={16} /> Connect a bank</button>
                   {items.length > 0 && <>
                     <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => sync(false)}><I.RefreshCw size={16} className={busy === "sync" ? "spin" : ""} /> Sync now</button>
                     <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => sync(true)}><I.History size={16} /> {busy === "full" ? "Re-downloading…" : "Re-download all history"}</button>
                   </>}
                 </div>
                 <p className="tiny muted">Re-downloading is safe to run any number of times; it never creates duplicates.</p>
+                {pendingRevocations > 0 && (
+                  <div className="warnbox" role="status"><I.TriangleAlert size={18} />
+                    <span className="grow">{pendingRevocations} disconnected bank{pendingRevocations > 1 ? "s are" : " is"} waiting for Plaid to confirm BurnRate's access is revoked. BurnRate retries automatically.</span>
+                    <button className="btn btn-ghost btn-sm" onClick={async () => { try { const r = await api<{ revoked: number; pending: number }>("/plaid/revocations/retry", {}); setPendingRevocations(r.pending); toast(r.pending ? "Still waiting on Plaid. We'll keep retrying." : "Plaid confirmed. All revoked."); } catch (e) { toast((e as Error).message); } }}>Retry now</button>
+                  </div>
+                )}
               </div>
             )}
             {mode === "user" && !config.plaid && <p className="tiny muted">Bank connections need Plaid keys on the server (see README). You can still add accounts by hand and import CSVs.</p>}
@@ -174,6 +185,17 @@ export function Settings() {
             </div>
             {mode === "user" && <button className="btn btn-text btn-sm" style={{ alignSelf: "flex-start", color: "#B3261E" }} onClick={() => setDel(true)}><I.Trash2 size={16} /> Delete my account</button>}
           </section>
+
+          <AiSection />
+
+          <section className="card stack" aria-labelledby="s-privacy">
+            <h2 id="s-privacy">Privacy & help</h2>
+            <div className="row wrap">
+              <Link to="/privacy" className="btn btn-ghost btn-sm"><I.ShieldCheck size={16} /> How your data is handled</Link>
+              {config.termsUrl && <a href={config.termsUrl} className="btn btn-ghost btn-sm" target="_blank" rel="noreferrer"><I.FileText size={16} /> Terms</a>}
+              {config.supportEmail && <a href={`mailto:${config.supportEmail}`} className="btn btn-ghost btn-sm"><I.Send size={16} /> Contact support</a>}
+            </div>
+          </section>
         </div>
       </div>
       {adding && <AddAccountSheet onClose={() => setAdding(false)} />}
@@ -182,7 +204,9 @@ export function Settings() {
       {editId && <EditAccountSheet id={editId} onClose={() => setEditId(null)} />}
       {backup && <BackupSheet onClose={() => setBackup(false)} />}
       {restore && <RestoreSheet onClose={() => setRestore(false)} />}
-      {del && <DeleteSheet onClose={() => setDel(false)} />}
+      {del && <DeleteAccountSheet onClose={() => setDel(false)} />}
+      {connect && <ConnectBankSheet itemId={connect.itemId} onClose={() => setConnect(null)} onDone={async (msg) => { await reload(); await loadItems(); toast(msg); }} onError={toast} />}
+      {disconnect && <DisconnectSheet item={disconnect} onClose={() => setDisconnect(null)} onDone={async () => { await reload(); await loadItems(); }} />}
     </>
   );
 }
@@ -308,29 +332,6 @@ function RestoreSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-function DeleteSheet({ onClose }: { onClose: () => void }) {
-  const { signOut } = useApp();
-  const nav = useNavigate();
-  const [text, setText] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState("");
-  const go = async () => {
-    setBusy(true);
-    try { await api("/account/delete", { confirm: text }); await signOut(); localStorage.removeItem("br_last_email"); nav("/signin"); }
-    catch (e) { setErr((e as Error).message); setBusy(false); }
-  };
-  return (
-    <Sheet title="Delete my account" onClose={onClose}>
-      <div className="stack">
-        <p>This disconnects your banks, permanently deletes everything BurnRate has about you, and signs you out. It can't be undone.</p>
-        <p className="small muted">Want a copy first? Make a backup with a password before deleting.</p>
-        <Field label="Type DELETE to confirm"><input className="input" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" /></Field>
-        {err && <div className="error">{err}</div>}
-        <button className="btn btn-danger" disabled={text !== "DELETE" || busy} onClick={go}>{busy ? "Deleting…" : "Delete everything"}</button>
-      </div>
-    </Sheet>
-  );
-}
-
-
 function TutorialsSection() {
   const { toast } = useApp();
   const { tips, setOff, replayWelcome, resetTips } = useTips();
@@ -345,6 +346,23 @@ function TutorialsSection() {
         <button className="btn btn-ghost btn-sm" onClick={replayWelcome}><I.PartyPopper size={16} /> Replay welcome tour</button>
         <button className="btn btn-ghost btn-sm" onClick={() => { resetTips(); toast("Tips will show again as you open each feature."); }}><I.RefreshCw size={16} /> Show all tips again</button>
       </div>
+    </section>
+  );
+}
+
+function AiSection() {
+  const { mode, config } = useApp();
+  const { consented, agree, withdraw } = useAiConsent();
+  const [ask, setAsk] = useState(false);
+  if (mode !== "user" || !config.ai) return null;
+  return (
+    <section className="card stack" aria-labelledby="s-ai">
+      <h2 id="s-ai">AI features</h2>
+      <div className="row between">
+        <div><div className="bold">Coach, receipt reading and statement labelling</div><div className="small muted">{consented ? `On. These send limited data to ${config.aiName ?? "the AI provider"}.` : "Off. Nothing is sent to an AI provider."} <Link to="/privacy#ai">What's sent</Link></div></div>
+        <Toggle label="AI features" on={consented} onChange={(on) => (on ? setAsk(true) : withdraw())} />
+      </div>
+      {ask && <Sheet title="AI features" onClose={() => setAsk(false)}><AiDisclosure compact onAgree={() => { agree(); setAsk(false); }} /></Sheet>}
     </section>
   );
 }

@@ -5,6 +5,7 @@ import { useApp } from "../store";
 import { api } from "../api";
 import { Icons as I, CatIcon, CategorySelect, Seg, Sheet, MoneyInput, toCents, Field, kindLabel, Empty } from "../ui";
 import { CAT } from "../../shared/categories";
+import { AiDisclosure, useAiConsent } from "../components/Disclosures";
 import type { CategoryId, SplitPart } from "../../shared/types";
 import { equalShares, fmtDate, fmtMoney, sum, uid, daysBetween } from "../../shared/util";
 import { FeatureTip } from "../components/Tour";
@@ -197,6 +198,8 @@ function PartsSheet({ txnId, total, initial, fallback, onClose }: { txnId: strin
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const consent = useAiConsent();
+  const [askAi, setAskAi] = useState(false);
   const amounts = parts.map((p) => toCents(p.amount) ?? 0);
   const left = total - sum(amounts);
   const ok = left === 0 && parts.every((p, i) => amounts[i] > 0);
@@ -222,10 +225,12 @@ function PartsSheet({ txnId, total, initial, fallback, onClose }: { txnId: strin
       <div className="stack">
         <p className="small muted">The parts must add up to exactly {fmtMoney(total)}.</p>
         {err && <div className="error">{err}</div>}
-        <label className="btn btn-ghost btn-sm" style={{ alignSelf: "flex-start" }} aria-disabled={mode !== "user"}>
+        {askAi ? <div className="inset"><AiDisclosure compact onAgree={() => { consent.agree(); setAskAi(false); }} /></div>
+        : mode === "user" && !consent.consented ? <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: "flex-start" }} onClick={() => setAskAi(true)}><I.Camera size={16} /> Read a receipt photo</button>
+        : <label className="btn btn-ghost btn-sm" style={{ alignSelf: "flex-start" }} aria-disabled={mode !== "user"}>
           {busy ? <span className="spinner" style={{ width: 16, height: 16, borderWidth: 3 }} /> : <I.Camera size={16} />} {mode === "user" ? "Read a receipt photo" : "Receipt reading needs an account"}
           <input type="file" accept="image/*" hidden disabled={mode !== "user" || busy} onChange={(e) => e.target.files?.[0] && readReceipt(e.target.files[0])} />
-        </label>
+        </label>}
         {parts.map((p, i) => (
           <div key={p.id} className="row wrap" style={{ gap: 8 }}>
             <div style={{ flex: "1 1 160px" }}><CategorySelect value={p.category} onChange={(c) => upd(i, { category: c })} includeIncome={false} /></div>

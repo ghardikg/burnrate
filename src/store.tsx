@@ -8,7 +8,7 @@ import { todayLocal } from "../shared/util";
 import { api, ApiError } from "./api";
 
 type Mode = "loading" | "signedOut" | "demo" | "user";
-export interface Config { plaid: boolean; coach: boolean; ai?: boolean; aiName?: string | null; supabase?: boolean }
+export interface Config { plaid: boolean; coach: boolean; ai?: boolean; aiName?: string | null; supabase?: boolean; plaidEnv?: string; supportEmail?: string | null; operatorName?: string | null; termsUrl?: string | null }
 
 interface Ctx {
   mode: Mode;

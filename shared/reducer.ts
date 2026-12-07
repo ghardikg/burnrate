@@ -6,6 +6,7 @@ import type {
   Account, AlertStatus, AppState, CategoryId, Chat, ChatMessage, ExpectedRefund, FriendSplit, ISODate,
   ManualRecurring, Period, Person, RecurringOverride, Repayment, Settings, SplitPart, Txn, Cents, CategoryRule,
 } from "./types";
+import { emptyState } from "./types";
 import { cleanMerchant, merchantKey } from "./merchant";
 import { daysBetween, equalShares, hashStr, sum } from "./util";
 
@@ -66,6 +67,28 @@ export type Action =
 
 /** Actions only the server may originate (bank data). */
 export const SERVER_ONLY: Action["type"][] = ["upsertAccounts", "markRepeats"];
+/** Every action type a signed-in browser may send. Anything else is rejected by the server. */
+export const CLIENT_ACTIONS: ReadonlySet<string> = new Set<Action["type"]>([
+  "addAccount", "addManualRecurring", "addPerson", "addRefund", "addRepayment", "addSplit", "addTxn", "appendChat", "deleteChat",
+  "deleteManualRecurring", "deleteRefund", "deleteRepayment", "deleteRule", "deleteSplit", "deleteTxn", "ingest", "linkRefund",
+  "markAllPaid", "muteMerchant", "newChat", "recordImport", "removeAccount", "replaceState", "setAlert", "setBudget", "setCategory",
+  "setParts", "setRecurring", "setReviewed", "unlinkRefund", "updateAccount", "updateRefund", "updateSettings", "updateTxn",
+]);
+/** Fills in anything a restored backup is missing, and drops fields of the wrong shape. */
+export function normalizeState(s: unknown): AppState {
+  const base = emptyState();
+  if (!s || typeof s !== "object") return base;
+  const src = s as Record<string, unknown>;
+  const out = { ...base } as Record<string, unknown>;
+  for (const k of Object.keys(base) as (keyof AppState)[]) {
+    const want = base[k], got = src[k];
+    if (got === undefined || got === null) continue;
+    if (Array.isArray(want) ? Array.isArray(got) : typeof want === typeof got && !Array.isArray(got)) out[k] = got;
+  }
+  out.schema = 1;
+  out.settings = { ...base.settings, ...(typeof src.settings === "object" && src.settings ? src.settings : {}) };
+  return out as unknown as AppState;
+}
 
 export function txnIdFor(source: string, externalId: string): string {
   return "t_" + hashStr(source + "|" + externalId).toString(36) + hashStr(externalId + "|" + source).toString(36);
@@ -313,7 +336,7 @@ export function reduce(state: AppState, a: Action): AppState {
     case "appendChat": return { ...state, chats: state.chats.map((c) => (c.id === a.id ? { ...c, messages: [...c.messages, a.message].slice(-60) } : c)) };
     case "deleteChat": return { ...state, chats: state.chats.filter((c) => c.id !== a.id) };
     case "recordImport": return { ...state, imports: [a.record, ...state.imports].slice(0, 50) };
-    case "replaceState": return a.state;
+    case "replaceState": return normalizeState(a.state);
   }
 }
 

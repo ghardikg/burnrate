@@ -1,8 +1,42 @@
 # BurnRate
 
-Know where every dollar goes. A personal-finance website for one college student (roommates, rent, part-time paychecks, a credit card). It works in desktop and phone browsers, in light and dark mode (the sun/moon button in the header, or Settings → Appearance).
+**Know where every dollar goes.** A personal-finance web app built for a college student's real money: roommates, rent, part-time paychecks and a credit card. It connects to banks through Plaid, works out how much is safe to spend before the next paycheck, and has an AI coach that answers questions from your actual numbers.
 
-Built on **Supabase** (database and sign-in), **Plaid** (bank connections) and an optional AI provider such as free **Google Gemini** (AI coach, receipt reading and labelling statement transactions).
+![BurnRate home screen with sample data](docs/screenshots/home.png)
+
+| Safe to spend, with the math shown | Phone layout |
+|---|---|
+| ![Plan: safe-to-spend breakdown and runway chart](docs/screenshots/plan.png) | <img src="docs/screenshots/mobile-home.png" alt="BurnRate on a phone" width="260"> |
+
+*All screenshots use the built-in sample data. No real accounts.*
+
+## What it does
+
+- **Bank sync** via Plaid: up to 2 years of transactions, merchant names, categories, recurring bills and card statement details. PDF and CSV statement import for banks you don't connect.
+- **Safe to spend** until your next paycheck, showing exactly which bills, buffer and balances went into the number, and flagging stale data instead of guessing.
+- **Planning:** a bills and income calendar, cash runway, "what if" scenarios, and a 1,000-run simulation of the chance you'll come up short this month.
+- **Splits** with roommates and friends, budgets, subscriptions and credit-card payoff.
+- **AI coach** using tool calling: the model asks read-only tools for totals computed in code, so it can't invent a balance or see more than it needs.
+- Light and dark mode, phone and desktop layouts, a welcome tour and keyboard-accessible dialogs.
+
+## Engineering highlights
+
+- **One source of truth for money logic.** `shared/` is used by both browser and server. A single engine classifies every transaction (spending, income, refund, transfer, repayment), so totals never disagree between screens.
+- **Security for financial data** ([SECURITY.md](SECURITY.md)):
+  - Per-user isolation with Postgres row-level security as a second layer.
+  - Plaid access tokens encrypted with AES-256-GCM.
+  - Verified, deduplicated Plaid webhooks.
+  - Database-backed rate limits that work across server instances.
+  - CSRF and origin checks, and a content security policy.
+  - Real bank-access revocation with a retry queue.
+  - Account deletion that reports honestly when a step fails.
+- **AI cost and safety controls:**
+  - Per-user and monthly token ceilings.
+  - Consent before any data goes to a provider.
+  - Bank and merchant text treated as data, never instructions.
+- **Tested:** 62 automated tests, including two-user isolation, cross-user attacks, webhook forgery and replay, disconnect during a sync, and AI limits. CI runs the type check, tests, build and a dependency audit on every pull request.
+
+**Stack:** React 19, TypeScript, Vite, Express 5, PostgreSQL (Supabase, or embedded PGlite locally), Plaid, any OpenAI-compatible AI API (Groq, Gemini or a local Ollama model), Vitest, GitHub Actions.
 
 ## Run it
 
@@ -17,7 +51,7 @@ Open http://localhost:5173. Click **Just looking? Explore with sample data** to 
 
 With no `.env`, everything still runs locally: data goes into an embedded Postgres in `data/pg` (the same SQL Supabase runs), sign-in is handled by BurnRate itself, and email links are printed in the server log.
 
-- `npm test`: tests for the money logic (pending→posted, transfers, splits, refunds, no duplicates on re-import, statement reading, bill detection…)
+- `npm test`: tests for the money logic (pending→posted, transfers, splits, refunds, no duplicates on re-import, statement reading, bill detection…) and for security (account isolation, webhooks, disconnect, deletion, AI limits)
 - `npm run typecheck`
 - `npm run build`, then `npm start`: production server on `PORT` serving the site and the API together
 
@@ -28,7 +62,7 @@ Copy `.env.example` to `.env` and fill in what you use. Restart `npm run dev` af
 ### Supabase (database + sign-in)
 
 1. Create a project at supabase.com.
-2. **Database**: Project Settings → Database → Connection string (URI) → set `DATABASE_URL`. BurnRate creates its tables on start-up (the SQL is in `supabase/migrations/`, so `supabase db push` works too). Row level security is on with no policies: only the BurnRate server, through `DATABASE_URL`, can read them.
+2. **Database**: Project Settings → Database → Connection string (URI) → set `DATABASE_URL`. Then run `npm run migrate` to create the tables (the SQL is in `supabase/migrations/`). Row level security is on, and Supabase's browser roles are denied: only the BurnRate server, through `DATABASE_URL`, can read them.
 3. **Sign-in**: Project Settings → API → set `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` (server only; never put it in the website).
 4. Authentication → URL Configuration: set the Site URL to your `APP_URL` and add `APP_URL/signin` and `APP_URL/reset` to the redirect URLs.
 
@@ -59,10 +93,20 @@ Any OpenAI-compatible provider works (`server/ai.ts`). Set one of:
 - `AI_PROVIDER=ollama`: runs on your own computer, nothing leaves it. Install Ollama, then `ollama pull qwen3:8b` (and `qwen3-vl:8b` for receipts).
 - `XAI_API_KEY`: Grok (paid).
 
-`AI_MODEL`, `AI_VISION_MODEL`, `AI_BASE_URL` and `AI_API_KEY` override the presets. The AI powers the coach, reading receipt photos to split a purchase across categories, and labelling statement lines. The coach only receives totals (categories, budgets, subscriptions, what friends owe), never individual transactions or account numbers. Without a key, the coach answers from built-in rules using your real totals.
+`AI_MODEL`, `AI_VISION_MODEL`, `AI_BASE_URL` and `AI_API_KEY` override the presets. The AI powers the coach, reading receipt photos to split a purchase across categories, and labelling statement lines. The coach gets data only by calling read-only tools that compute totals in code; the most it sees of individual purchases is date, merchant, category and amount for up to 20 at a time, never account numbers. Without a key, the coach answers from built-in rules using your real totals.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for alerts, key rotation, disabling an integration and restore
+tests. With a Supabase `DATABASE_URL` the server does not change the schema on its own: run
+`npm run migrate` before deploying a version with new migrations.
 
 ## How it's built
 
 - `shared/`: all the money logic, used by both the browser and the server so there's one set of numbers. `reducer.ts` holds every change; `engine.ts` classifies each transaction (spending, income, refund, transfer, repayment) and is the only place totals come from; `recurring.ts` finds bills and subscriptions; `statement.ts` reads statements; `planning.ts` has safe-to-spend, runway and the 1,000-run shortfall simulation; plus `credit.ts`, `insights.ts`, `splits.ts`, `csv.ts`, `demo.ts`.
 - `server/`: Express. `db.ts` (Supabase Postgres, or embedded Postgres locally), `auth.ts` (Supabase Auth + sessions, lock, passkeys), `plaid.ts`, `ai.ts`, `coach.ts`, `statement.ts`.
 - `src/`: React site. Pages: Home, Spending, Activity (with Review and Insights), Plan (safe to spend, bills calendar, what-if, shortfall risk, budgets, credit cards), Split, Coach, Settings.
+
+## License
+
+Copyright © 2026 Hardik Gupta. All rights reserved. This code is shared for viewing as a portfolio project; it may not be copied, modified, distributed or used without written permission. See [LICENSE](LICENSE).
