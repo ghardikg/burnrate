@@ -289,3 +289,13 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; font-varian
 .link-btn { background: none; border: 0; padding: 4px 0; color: var(--ink-3); font-weight: 800; cursor: pointer; text-decoration: underline; }
 .link-btn:hover { color: var(--ink); }
 @media (max-width: 899px) { .tip { left: 16px; right: 16px; width: auto; bottom: 96px; } }
+
+/* ---------- estimate basis ---------- */
+.basis { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.basis-issues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; color: var(--ink-2); }
+.basis-issues li { display: flex; gap: 6px; align-items: flex-start; }
+.basis-issues svg { flex: none; margin-top: 3px; color: var(--terra); }
+.prose h2 { margin-top: 12px; }
+.prose ul { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--ink-2); }
+.prose p { color: var(--ink-2); }
+.prose b { color: var(--ink); }

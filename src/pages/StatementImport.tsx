@@ -24,6 +24,7 @@ const fileToBase64 = (f: File) => new Promise<string>((res, rej) => {
 /** Upload PDF statements; BurnRate reads every transaction, then shows the bills and subscriptions it found. */
 export function StatementImportSheet({ onClose }: { onClose: () => void }) {
   const { state, mode, config, dispatch, model: m, toast } = useApp();
+  const useAi = !!config.ai && !!state.settings.aiConsentAt;
   const [reads, setReads] = useState<Read[]>([]);
   const [progress, setProgress] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
@@ -138,8 +139,8 @@ export function StatementImportSheet({ onClose }: { onClose: () => void }) {
       <div className="stack">
         {mode !== "user" ? <div className="warnbox"><I.Info size={18} /><span>Create an account (or sign in) to import your statements. Sample data can't be mixed with real data.</span></div> : <>
           <p className="small muted">
-            Upload PDF statements from your bank or card. BurnRate pulls out every transaction{config.ai ? ", works out what each purchase was and its category," : ""} and finds your bills, subscriptions and paychecks with their next dates and amounts.
-            {!config.ai && " (Add a free AI key on the server, like GEMINI_API_KEY, and it will also label what each purchase was.)"}
+            Upload PDF statements from your bank or card. BurnRate pulls out every transaction{useAi ? ", works out what each purchase was and its category," : ""} and finds your bills, subscriptions and paychecks with their next dates and amounts.
+            {config.ai && !useAi && <> AI labelling is off; <Link to="/settings#s-ai">turn on AI features</Link> to have each purchase labelled too.</>}
           </p>
           <label className="btn btn-ghost" style={{ alignSelf: "flex-start" }}>
             <I.Upload size={16} /> Choose PDF statements
@@ -190,7 +191,7 @@ export function StatementImportSheet({ onClose }: { onClose: () => void }) {
             );
           })}
           {reads.length > 0 && <button className="btn btn-primary" onClick={doImport}>Import {sum(reads.map((r) => r.result.lines.length))} transactions</button>}
-          <p className="tiny muted">Statements are read on the BurnRate server{config.ai ? ` and sent to ${config.aiName ?? "the AI provider"} to label each transaction` : ""}. The PDF itself isn't kept.</p>
+          <p className="tiny muted">Statements are read on the BurnRate server{useAi ? `; the text, with account and card numbers removed, is sent to ${config.aiName ?? "the AI provider"} to label each transaction` : ""}. The PDF itself isn't kept.</p>
         </>}
       </div>
     </Sheet>

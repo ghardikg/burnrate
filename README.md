@@ -61,6 +61,12 @@ Any OpenAI-compatible provider works (`server/ai.ts`). Set one of:
 
 `AI_MODEL`, `AI_VISION_MODEL`, `AI_BASE_URL` and `AI_API_KEY` override the presets. The AI powers the coach, reading receipt photos to split a purchase across categories, and labelling statement lines. The coach only receives totals (categories, budgets, subscriptions, what friends owe), never individual transactions or account numbers. Without a key, the coach answers from built-in rules using your real totals.
 
+## Security
+
+See [SECURITY.md](SECURITY.md) for alerts, key rotation, disabling an integration and restore
+tests. With a Supabase `DATABASE_URL` the server does not change the schema on its own: run
+`npm run migrate` before deploying a version with new migrations.
+
 ## How it's built
 
 - `shared/`: all the money logic, used by both the browser and the server so there's one set of numbers. `reducer.ts` holds every change; `engine.ts` classifies each transaction (spending, income, refund, transfer, repayment) and is the only place totals come from; `recurring.ts` finds bills and subscriptions; `statement.ts` reads statements; `planning.ts` has safe-to-spend, runway and the 1,000-run shortfall simulation; plus `credit.ts`, `insights.ts`, `splits.ts`, `csv.ts`, `demo.ts`.

@@ -8,6 +8,7 @@ import { statementView } from "../../shared/credit";
 import type { Account, AccountType } from "../../shared/types";
 import { fmtMoney, fmtDate, monthName, monthKey, relDay, sum, daysBetween, prevMonthKey } from "../../shared/util";
 import { AddAccountSheet } from "./Accounts";
+import { EstimateBasis, NoEstimate, useBasis } from "../components/Basis";
 
 export const TYPE_ORDER: AccountType[] = ["checking", "cash", "savings", "credit", "investment", "loan"];
 export const TYPE_STYLE: Record<AccountType, { bg: string; label: string }> = {
@@ -33,6 +34,7 @@ export function sortAccounts(list: Account[]): Account[] {
 }
 
 export function Home() {
+  const basis = useBasis();
   const { state, model: m, mode } = useApp();
   const nav = useNavigate();
   const accounts = useMemo(() => sortAccounts(state.accounts), [state.accounts]);
@@ -152,14 +154,17 @@ export function Home() {
           </button>
 
           {/* money left */}
-          <Link to="/plan" className="card click">
-            <div className="card-title"><h2>Money left</h2><I.ChevronRight size={20} className="faint" /></div>
-            <div className="label">Safe to spend {m.safe.payday ? `until payday, ${fmtDate(m.safe.payday.date, { weekday: "short", month: "short", day: "numeric" })}` : "for the next 30 days"}</div>
-            <div className={"big " + (m.safe.amount < 0 ? "neg" : "pos")}>{m.safe.amount < 0 ? "$0" : fmtMoney(m.safe.amount, { cents: false })}</div>
-            {m.safe.amount < 0 ? <p className="small neg bold">You're {fmtMoney(-m.safe.amount)} short of your buffer before payday.</p> : (
-              <p className="small muted">About <b>{fmtMoney(m.safe.perWeek, { cents: false })}/week</b> ({fmtMoney(m.safe.perDay, { cents: false })}/day). Your pace lately: {fmtMoney(m.plan.dailyPace * 7, { cents: false })}/week.</p>
-            )}
-          </Link>
+          <div className="card">
+            <Link to="/plan" className="card-title" style={{ textDecoration: "none", color: "inherit" }}><h2>Money left</h2><I.ChevronRight size={20} className="faint" /></Link>
+            {!basis.hasBalance ? <NoEstimate /> : <>
+              <div className="label">Safe to spend {m.safe.payday ? `until payday, ${fmtDate(m.safe.payday.date, { weekday: "short", month: "short", day: "numeric" })}` : "for the next 30 days"}</div>
+              <div className={"big " + (m.safe.amount < 0 ? "neg" : "pos")}>{m.safe.amount < 0 ? "$0" : fmtMoney(m.safe.amount, { cents: false })}</div>
+              {m.safe.amount < 0 ? <p className="small neg bold">You're {fmtMoney(-m.safe.amount)} short of your buffer before payday.</p> : (
+                <p className="small muted">About <b>{fmtMoney(m.safe.perWeek, { cents: false })}/week</b> ({fmtMoney(m.safe.perDay, { cents: false })}/day). Your pace lately: {fmtMoney(m.plan.dailyPace * 7, { cents: false })}/week.</p>
+              )}
+              <EstimateBasis compact />
+            </>}
+          </div>
 
           {/* coming up */}
           <div className="card">

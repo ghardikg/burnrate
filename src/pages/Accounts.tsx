@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ConnectBankSheet } from "../components/Disclosures";
 import { StatementImportSheet } from "./StatementImport";
 import { useApp } from "../store";
 import { api } from "../api";
@@ -41,18 +42,14 @@ export async function openPlaid(opts: { itemId?: string; onDone: (msg: string) =
 
 export function AddAccountSheet({ onClose }: { onClose: () => void }) {
   const { mode, config, dispatch, reload, toast } = useApp();
-  const [step, setStep] = useState<"choose" | "manual" | "csv" | "statement">("choose");
+  const [step, setStep] = useState<"choose" | "manual" | "csv" | "statement" | "bank">("choose");
   const [name, setName] = useState("Cash");
   const [type, setType] = useState<AccountType>("cash");
   const [bal, setBal] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const connect = async () => {
-    setBusy(true); setErr("");
-    await openPlaid({ onDone: async (msg) => { await reload(); toast(msg); onClose(); }, onError: (m) => { setErr(m); setBusy(false); } });
-    setBusy(false);
-  };
+  const connect = () => { setErr(""); setStep("bank"); };
   const saveManual = () => {
     const c = toCents(bal || "0");
     if (c === null) return setErr("Enter a balance like 120.50");
@@ -63,6 +60,7 @@ export function AddAccountSheet({ onClose }: { onClose: () => void }) {
 
   if (step === "csv") return <ImportCsvSheet onClose={onClose} />;
   if (step === "statement") return <StatementImportSheet onClose={onClose} />;
+  if (step === "bank") return <ConnectBankSheet onClose={onClose} onDone={async (msg) => { await reload(); toast(msg); }} onError={(m) => { setErr(m); setStep("choose"); }} />;
   return (
     <Sheet title="Add account" onClose={onClose}>
       {step === "choose" ? (
