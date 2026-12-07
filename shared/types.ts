@@ -153,6 +153,10 @@ export interface Settings {
   defaultCard?: string;
   /** Tutorials: whether the welcome tour was finished, which feature tips were seen, and whether tips are off. */
   tips?: { welcome?: boolean; seen?: string[]; off?: boolean };
+  /** When the person agreed to AI features after seeing what's shared (the server requires it). */
+  aiConsentAt?: string | null;
+  /** When the person saw the bank-connection disclosure. */
+  bankDisclosureAt?: string;
 }
 
 export interface ImportRecord { id: string; accountId: string; fileName: string; at: string; added: number; skipped: number }

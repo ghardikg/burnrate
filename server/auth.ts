@@ -12,12 +12,18 @@ import {
 } from "@simplewebauthn/server";
 import { db, one, sha256 } from "./db";
 import { sendMail, mailConfigured } from "./mail";
+import { hit, clientIp } from "./limits";
+import { securityEvent } from "./monitor";
 
 const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 const COOKIE = "br_sid";
-const SESSION_DAYS = 30;
+const SESSION_DAYS = 30;        // idle timeout
+const SESSION_MAX_DAYS = 90;   // absolute lifetime, even if used every day
+export const RECENT_AUTH_MS = 10 * 60000;
 const IS_PROD = process.env.NODE_ENV === "production";
 export const APP_URL = process.env.APP_URL ?? "http://localhost:5173";
+/** Origins allowed to call the API with a session cookie (and to use passkeys). */
+export const ALLOWED_ORIGINS = new Set([new URL(APP_URL).origin, ...(process.env.EXTRA_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean)]);
 
 // ---------- Supabase Auth ----------
 // Accept the URL however it was copied (e.g. ".../rest/v1/" from the Data API page).
@@ -29,7 +35,7 @@ const anon = (): SupabaseClient => createClient(SB_URL!, SB_ANON!, opts);
 const admin = supabaseAuth ? createClient(SB_URL!, SB_SERVICE!, opts) : null;
 
 export interface User { id: string; email: string; pw_hash: string | null; confirmed: boolean; fails: number; lockouts: number; wait_until: number; backup_key: string }
-export interface Session { id: string; user_id: string; locked: boolean; challenge: string | null; created_at: number; last_seen: number }
+export interface Session { id: string; user_id: string; locked: boolean; challenge: string | null; created_at: number; last_seen: number; auth_at: number | null }
 declare module "express-serve-static-core" { interface Request { user?: User; session?: Session } }
 
 async function hashPassword(pw: string): Promise<string> {
@@ -68,7 +74,7 @@ export function setSessionCookie(res: Response, token: string | null) {
 async function createSession(res: Response, userId: string) {
   const token = crypto.randomBytes(32).toString("base64url");
   const now = Date.now();
-  await db.q("insert into burnrate.sessions (id, user_id, created_at, last_seen, locked) values ($1, $2, $3, $4, false)", [sha256(token), userId, now, now]);
+  await db.q("insert into burnrate.sessions (id, user_id, created_at, last_seen, locked, auth_at) values ($1, $2, $3, $4, false, $4)", [sha256(token), userId, now, now]);
   setSessionCookie(res, token);
 }
 const normEmail = (e: unknown) => String(e ?? "").trim().toLowerCase();
@@ -85,7 +91,7 @@ export async function loadSession(req: Request, _res: Response, next: NextFuncti
     const token = parseCookies(req)[COOKIE];
     if (token) {
       const s = await one<Session>("select * from burnrate.sessions where id = $1", [sha256(token)]);
-      if (s && Date.now() - s.last_seen < SESSION_DAYS * 86400000) {
+      if (s && Date.now() - s.last_seen < SESSION_DAYS * 86400000 && Date.now() - Number(s.created_at) < SESSION_MAX_DAYS * 86400000) {
         req.session = s;
         req.user = await one<User>("select * from burnrate.users where id = $1", [s.user_id]);
         if (Date.now() - s.last_seen > 60000) await db.q("update burnrate.sessions set last_seen = $1 where id = $2", [Date.now(), s.id]);
@@ -96,7 +102,10 @@ export async function loadSession(req: Request, _res: Response, next: NextFuncti
 }
 /** Signed in AND not locked. */
 export function requireUser(req: Request, res: Response, next: NextFunction) {
-  if (!req.user || !req.session) return res.status(401).json({ error: "Please sign in." });
+  if (!req.user || !req.session) {
+    void securityEvent("authz_denied", { detail: { route: req.baseUrl + req.path, status: 401 } });
+    return res.status(401).json({ error: "Please sign in." });
+  }
   if (req.session.locked) return res.status(423).json({ error: "Locked. Enter your password to continue.", locked: true });
   next();
 }
@@ -117,14 +126,24 @@ async function recordFail(u: User): Promise<{ wait: number; left: number }> {
 const recordSuccess = (u: User) => db.q("update burnrate.users set fails = 0, lockouts = 0, wait_until = 0 where id = $1", [u.id]);
 function fmtWait(s: number) { return s >= 60 ? `${Math.ceil(s / 60)} minute${Math.ceil(s / 60) === 1 ? "" : "s"}` : `${s} seconds`; }
 
-// Tiny per-IP limiter for unauthenticated endpoints.
-const hits = new Map<string, number[]>();
-function limited(key: string, max: number, windowMs: number): boolean {
-  const now = Date.now();
-  const list = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
-  list.push(now);
-  hits.set(key, list);
-  return list.length > max;
+/** True (and a 429 sent) if any of the limits is exceeded. Limits live in the database. */
+async function limited(res: Response, checks: [bucket: string, subject: string, max: number, windowSec: number][], message: string): Promise<boolean> {
+  for (const [bucket, subject, max, win] of checks) {
+    const wait = await hit(bucket, subject, max, win);
+    if (wait) {
+      void securityEvent("rate_limited", { detail: { route: bucket, limit: max } });
+      res.setHeader("Retry-After", String(wait));
+      res.status(429).json({ error: message, wait });
+      return true;
+    }
+  }
+  return false;
+}
+/** Marks this session as freshly authenticated (sign-in, unlock, passkey). */
+const touchAuth = (sessionId: string) => db.q("update burnrate.sessions set auth_at = $1 where id = $2", [Date.now(), sessionId]);
+/** Re-checks the password for sensitive actions (account deletion). */
+export async function verifyPassword(u: User, pw: string): Promise<boolean> {
+  return (await checkPassword(u, pw)) === "ok";
 }
 
 // Local-mode email tokens.
@@ -152,17 +171,18 @@ async function sendConfirm(u: { id: string; email: string }): Promise<object> {
   return devLink(link);
 }
 
-function rpID(req: Request) { return new URL(req.get("origin") ?? APP_URL).hostname; }
-function origin(req: Request) { return req.get("origin") ?? APP_URL; }
+// Passkeys are bound to the app's own address, never to whatever Origin a request claims.
+function origin(req: Request) { const o = req.get("origin"); return o && ALLOWED_ORIGINS.has(o) ? o : new URL(APP_URL).origin; }
+function rpID(req: Request) { return new URL(origin(req)).hostname; }
 
 export const authRouter = Router();
 const h = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
 
 authRouter.post("/signup", h(async (req, res) => {
-  if (limited("signup:" + req.ip, 10, 3600000)) return res.status(429).json({ error: "Too many attempts. Try again later." });
   const email = normEmail(req.body.email), password = String(req.body.password ?? "");
+  if (await limited(res, [["signup-ip", clientIp(req), 10, 3600], ["signup-email", email, 5, 3600]], "Too many attempts. Try again later.")) return;
   if (!validEmail(email)) return res.status(400).json({ error: "Enter a valid email address." });
-  if (password.length < 6) return res.status(400).json({ error: "Use at least 6 characters for your password." });
+  if (password.length < 8 || password.length > 200) return res.status(400).json({ error: "Use 8 to 200 characters for your password." });
   const exists = await userByEmail(email);
   if (exists?.confirmed) return res.status(409).json({ error: "There's already an account with this email. Sign in instead." });
 
@@ -174,10 +194,10 @@ authRouter.post("/signup", h(async (req, res) => {
     await addUser(data.user.id, email, null, !!data.user.email_confirmed_at);
     return res.json({ ok: true, message: data.session ? "Account created. Sign in to start." : "Check your email to confirm your account." });
   }
+  // An unconfirmed account keeps its first password: signing up again only re-sends the link,
+  // so nobody can set a password on an address they don't control.
   const id = exists?.id ?? crypto.randomUUID();
-  const hash = await hashPassword(password);
-  if (exists) await db.q("update burnrate.users set pw_hash = $1 where id = $2", [hash, id]);
-  else await addUser(id, email, hash, false);
+  if (!exists) await addUser(id, email, await hashPassword(password), false);
   res.json({ ok: true, message: "Check your email to confirm your account.", ...(await sendConfirm({ id, email })) });
 }));
 
@@ -189,21 +209,23 @@ authRouter.get("/confirm", h(async (req, res) => {
 }));
 
 authRouter.post("/signin", h(async (req, res) => {
-  if (limited("signin:" + req.ip, 30, 600000)) return res.status(429).json({ error: "Too many attempts. Wait a few minutes and try again." });
   const email = normEmail(req.body.email), password = String(req.body.password ?? "");
+  if (await limited(res, [["signin-ip", clientIp(req), 30, 600], ["signin-email", email, 15, 900]], "Too many attempts. Wait a few minutes and try again.")) return;
+  if (!email || !password || password.length > 200) return res.status(400).json({ error: "Enter your email and password." });
   let u = await userByEmail(email);
   if (!u && supabaseAuth) {
     // An account made in the Supabase dashboard: sign in once to learn its id.
     const { data } = await anon().auth.signInWithPassword({ email, password });
     if (data.user) { await addUser(data.user.id, email, null, true); u = await userByEmail(email); }
   }
-  if (!u) return res.status(401).json({ error: "No account uses that email. Check it, or create an account." });
+  if (!u) { void securityEvent("auth_failed", { detail: { reason: "unknown_email" } }); return res.status(401).json({ error: "That email and password don't match an account." }); }
   const wait = waitSeconds(u);
   if (wait) return res.status(429).json({ error: `Too many wrong tries. Wait ${fmtWait(wait)} and try again.`, wait });
   const r = await checkPassword(u, password);
   if (r === "wrong") {
     const f = await recordFail(u);
-    return res.status(401).json({ error: f.wait ? `Wrong password. Too many tries, so wait ${fmtWait(f.wait)}.` : `Wrong password. ${f.left} ${f.left === 1 ? "try" : "tries"} left before a short wait.`, wait: f.wait || undefined });
+    void securityEvent("auth_failed", { userId: u.id, detail: { reason: "wrong_password" } });
+    return res.status(401).json({ error: f.wait ? `That email and password don't match. Too many tries, so wait ${fmtWait(f.wait)}.` : "That email and password don't match an account.", wait: f.wait || undefined });
   }
   if (r === "unconfirmed") return res.status(403).json({ error: "Check your email to confirm your account. We just sent a new link.", ...(await sendConfirm(u)) });
   if (!u.confirmed) await db.q("update burnrate.users set confirmed = true where id = $1", [u.id]);
@@ -213,8 +235,8 @@ authRouter.post("/signin", h(async (req, res) => {
 }));
 
 authRouter.post("/forgot", h(async (req, res) => {
-  if (limited("forgot:" + req.ip, 5, 3600000)) return res.status(429).json({ error: "Too many requests. Try again later." });
   const email = normEmail(req.body.email);
+  if (await limited(res, [["forgot-ip", clientIp(req), 5, 3600], ["forgot-email", email, 3, 3600]], "Too many requests. Try again later.")) return;
   let extra = {};
   if (supabaseAuth) {
     if (validEmail(email)) await anon().auth.resetPasswordForEmail(email, { redirectTo: `${APP_URL}/reset` });
@@ -231,8 +253,9 @@ authRouter.post("/forgot", h(async (req, res) => {
 }));
 
 authRouter.post("/reset", h(async (req, res) => {
+  if (await limited(res, [["reset-ip", clientIp(req), 10, 3600]], "Too many attempts. Try again later.")) return;
   const password = String(req.body.password ?? "");
-  if (password.length < 6) return res.status(400).json({ error: "Use at least 6 characters." });
+  if (password.length < 8 || password.length > 200) return res.status(400).json({ error: "Use 8 to 200 characters." });
   let userId: string | null = null;
   if (supabaseAuth) {
     // The Supabase reset email lands on /reset with a short-lived access token in the URL.
@@ -277,14 +300,17 @@ authRouter.post("/lock", h(async (req, res) => {
 
 authRouter.post("/unlock", h(async (req, res) => {
   if (!req.user || !req.session) return res.status(401).json({ error: "Please sign in." });
+  if (await limited(res, [["unlock", req.user.id, 20, 600]], "Too many attempts. Wait a few minutes.")) return;
   const wait = waitSeconds(req.user);
   if (wait) return res.status(429).json({ error: `Too many wrong tries. Wait ${fmtWait(wait)}.`, wait });
   if ((await checkPassword(req.user, String(req.body.password ?? ""))) !== "ok") {
     const r = await recordFail(req.user);
+    void securityEvent("auth_failed", { userId: req.user.id, detail: { reason: "unlock_wrong_password" } });
     return res.status(401).json({ error: r.wait ? `Wrong password. Wait ${fmtWait(r.wait)} before trying again.` : `Wrong password. ${r.left} ${r.left === 1 ? "try" : "tries"} left.`, wait: r.wait || undefined });
   }
   await recordSuccess(req.user);
   await db.q("update burnrate.sessions set locked = false where id = $1", [req.session.id]);
+  await touchAuth(req.session.id);
   res.json({ ok: true });
 }));
 
@@ -331,6 +357,7 @@ authRouter.post("/passkey/unlock-options", h(async (req, res) => {
 }));
 authRouter.post("/passkey/unlock", h(async (req, res) => {
   if (!req.user || !req.session) return res.status(401).json({ error: "Please sign in." });
+  if (await limited(res, [["passkey-unlock", req.user.id, 20, 600]], "Too many attempts. Wait a few minutes.")) return;
   const resp = req.body.response;
   const row = await one<{ id: string; public_key: Uint8Array; counter: number; transports: string | null }>("select * from burnrate.passkeys where id = $1 and user_id = $2", [String(resp?.id ?? ""), req.user.id]);
   try {
@@ -342,6 +369,7 @@ authRouter.post("/passkey/unlock", h(async (req, res) => {
     if (!v.verified) throw new Error("Passkey check failed.");
     await db.q("update burnrate.passkeys set counter = $1 where id = $2", [v.authenticationInfo.newCounter, row.id]);
     await db.q("update burnrate.sessions set locked = false where id = $1", [req.session.id]);
+    await touchAuth(req.session.id);
     await recordSuccess(req.user);
     res.json({ ok: true });
   } catch (e) {

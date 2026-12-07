@@ -10,6 +10,7 @@ import { statementView } from "../../shared/credit";
 import type { CategoryId, Period } from "../../shared/types";
 import { addDays, addMonths, daysBetween, fmtDate, fmtMoney, monthKey, monthName, relDay, todayLocal, uid, weekday } from "../../shared/util";
 import { FeatureTip } from "../components/Tour";
+import { EstimateBasis, NoEstimate, useBasis } from "../components/Basis";
 
 type Tab = "overview" | "calendar" | "whatif" | "risk" | "budgets" | "cards";
 
@@ -53,6 +54,7 @@ function SafeBreakdown({ s }: { s: ReturnType<typeof safeToSpend> }) {
 
 function Overview() {
   const { state, model: m, dispatch } = useApp();
+  const basis = useBasis();
   const s = m.safe;
   const target = m.runwayTarget;
   const r = useMemo(() => runway(m.plan, target), [m.plan, target]);
@@ -62,10 +64,13 @@ function Overview() {
     <div className="grid2">
       <div className="card stack">
         <div className="label">Safe to spend today</div>
+        {!basis.hasBalance ? <NoEstimate /> : <>
         <div className={"big " + (s.amount < 0 ? "neg" : "pos")}>{s.amount < 0 ? "$0" : fmtMoney(s.amount, { cents: false })}</div>
         <p className="muted">{s.payday ? <>Until your next paycheck on <b>{fmtDate(s.payday.date, { weekday: "long", month: "short", day: "numeric" })}</b> ({fmtMoney(s.payday.amount, { cents: false })} from {s.payday.name}).</> : "No paycheck spotted, so this looks 30 days ahead."}</p>
         {s.amount > 0 && <div className="inset small">That's about <b>{fmtMoney(s.perDay, { cents: false })}/day</b> or <b>{fmtMoney(s.perWeek, { cents: false })}/week</b> for the next {s.daysLeft} days.</div>}
         <SafeBreakdown s={s} />
+        <EstimateBasis />
+        </>}
         <Link to="/settings#planning" className="small">Change your {fmtMoney(state.settings.bufferCents, { cents: false })} buffer</Link>
       </div>
       <div className="card stack">

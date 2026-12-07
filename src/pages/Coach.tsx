@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useApp } from "../store";
 import { api } from "../api";
 import { Icons as I, Sheet } from "../ui";
-import { coachSummary, type Model } from "../../shared/model";
+import type { Model } from "../../shared/model";
 import { CAT } from "../../shared/categories";
 import type { Chat } from "../../shared/types";
 import { fmtMoney, uid, rng, hashStr } from "../../shared/util";
 import { FeatureTip } from "../components/Tour";
+import { AiDisclosure, useAiConsent } from "../components/Disclosures";
+import { ApiError } from "../api";
+import { todayLocal } from "../../shared/util";
 
 // ---------- suggestions ----------
 function suggestionPool(m: Model): { data: string[]; general: string[] } {
@@ -76,6 +79,8 @@ export function Coach() {
   const endRef = useRef<HTMLDivElement>(null);
   const suggestions = useMemo(() => pickSuggestions(m, seed), [m, seed]);
   const offline = mode === "demo" || !config.coach;
+  const consent = useAiConsent();
+  const needsConsent = !offline && !consent.consented;
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [chat?.messages.length, busy]);
 
@@ -83,7 +88,7 @@ export function Coach() {
 
   const send = async (text: string) => {
     const q = text.trim();
-    if (!q || busy) return;
+    if (!q || busy || needsConsent) return;
     setInput(""); setErr("");
     let id = chatId;
     const userMsg = { role: "user" as const, content: q, at: new Date().toISOString() };
@@ -98,9 +103,12 @@ export function Coach() {
     try {
       let reply: string;
       if (offline) { await new Promise((r) => setTimeout(r, 500)); reply = builtInAnswer(q, m); }
-      else reply = (await api<{ text: string }>("/coach", { messages: msgs, summary: coachSummary(state, m) })).text;
+      else reply = (await api<{ text: string }>("/coach", { messages: msgs, today: todayLocal() })).text;
       dispatch({ type: "appendChat", id: id!, message: { role: "assistant", content: reply, at: new Date().toISOString() } });
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    } catch (e) {
+      if (e instanceof ApiError && e.data.needsConsent) consent.withdraw();
+      setErr((e as Error).message);
+    } finally { setBusy(false); }
   };
 
   return (
@@ -114,10 +122,10 @@ export function Coach() {
         </div>
       </div>
       <div className="card stack" style={{ minHeight: 420 }}>
-        {!chat ? (
+        {needsConsent ? <AiDisclosure onAgree={consent.agree} /> : !chat ? (
           <div className="stack">
             <div className="row"><span className="logo-flame" style={{ width: 44, height: 44, borderRadius: 14 }}><I.MessageCircleHeart size={22} /></span>
-              <div><h2>Hey! Ask me about your money.</h2><p className="small muted">I use your real totals: categories, budgets, subscriptions, what friends owe, and how this month compares.{offline ? " (Sample mode: simple built-in answers.)" : ""}</p></div></div>
+              <div><h2>Hey! Ask me about your money.</h2><p className="small muted">I look up your real numbers as I need them: category totals, budgets, subscriptions, safe to spend, and specific purchases when you ask about them.{offline ? " (Sample mode: simple built-in answers.)" : ""}</p></div></div>
             <div className="row between"><span className="label">Try asking</span><button className="btn btn-text btn-sm" onClick={() => setSeed(seed + 1)}><I.Shuffle size={14} /> Shuffle</button></div>
             <div className="suggest">{suggestions.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
           </div>
@@ -130,11 +138,11 @@ export function Coach() {
         )}
         {err && <div className="error" role="alert">{err}</div>}
         <form className="composer" style={{ marginTop: "auto" }} onSubmit={(e) => { e.preventDefault(); void send(input); }}>
-          <textarea className="input" rows={1} placeholder="Ask anything about your spending…" aria-label="Message" value={input} maxLength={2000}
+          <textarea className="input" rows={1} placeholder="Ask anything about your spending…" aria-label="Message" value={input} maxLength={2000} disabled={needsConsent}
             onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(input); } }} />
           <button className="btn btn-primary" disabled={!input.trim() || busy} aria-label="Send"><I.SendHorizontal size={18} /></button>
         </form>
-        <p className="tiny muted center"><I.Info size={12} /> General guidance, not financial advice. The coach sees only your totals, never individual transactions or account numbers.</p>
+        <p className="tiny muted center"><I.Info size={12} /> General guidance, not financial advice. The coach sees only the figures it looks up for your question, never account numbers or bank logins.</p>
       </div>
       {history && (
         <Sheet title="Past chats" onClose={() => setHistory(false)}>

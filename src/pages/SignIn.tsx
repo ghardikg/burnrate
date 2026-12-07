@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useApp, lastEmail } from "../store";
 import { api, ApiError } from "../api";
 import { Icons as I, Logo, Flame } from "../ui";
@@ -38,7 +38,7 @@ export function SignIn() {
   useEffect(() => { setErr(""); setMsg((m) => (m.startsWith("Email confirmed") ? m : "")); setDevLink(undefined); }, [tab]);
 
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-  const lenOk = pw.length >= 6, matchOk = pw.length > 0 && pw === pw2;
+  const lenOk = pw.length >= 8, matchOk = pw.length > 0 && pw === pw2;
   const canSubmit = forgot ? emailOk : tab === "in" ? emailOk && pw.length > 0 && wait <= 0 : emailOk && lenOk && matchOk;
 
   const submit = async (e: React.FormEvent) => {
@@ -110,7 +110,7 @@ export function SignIn() {
                 <input className="input" type={show ? "text" : "password"} autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
               </label>
               <div className="row wrap" style={{ gap: 16 }} aria-live="polite">
-                <span className={"check" + (lenOk ? " ok" : "")}>{lenOk ? <I.CircleCheck size={16} /> : <I.Circle size={16} />} 6+ characters</span>
+                <span className={"check" + (lenOk ? " ok" : "")}>{lenOk ? <I.CircleCheck size={16} /> : <I.Circle size={16} />} 8+ characters</span>
                 <span className={"check" + (matchOk ? " ok" : "")}>{matchOk ? <I.CircleCheck size={16} /> : <I.Circle size={16} />} Passwords match</span>
               </div>
             </>
@@ -131,7 +131,7 @@ export function SignIn() {
               <I.ChevronRight />
             </div>
           </button>
-          <div className="row small muted" style={{ padding: "0 8px" }}><I.ShieldCheck size={18} /> Bank logins go through Plaid. BurnRate never sees them.</div>
+          <div className="row small muted" style={{ padding: "0 8px" }}><I.ShieldCheck size={18} /> Bank logins go through Plaid. BurnRate never sees them. <Link to="/privacy">How your data is handled</Link></div>
           <div className="row small muted" style={{ padding: "0 8px" }}><Flame size={16} /> Made for students: roommates, rent, part-time paychecks and a credit card.</div>
         </div>
       </div>
@@ -143,7 +143,7 @@ export function ResetPassword() {
   const [params] = useSearchParams();
   const nav = useNavigate();
   const [pw, setPw] = useState(""), [pw2, setPw2] = useState(""), [err, setErr] = useState(""), [done, setDone] = useState(false), [show, setShow] = useState(false);
-  const ok = pw.length >= 6 && pw === pw2;
+  const ok = pw.length >= 8 && pw === pw2;
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     // Local links carry ?token=; Supabase reset emails land here with #access_token=… in the URL.
@@ -169,7 +169,7 @@ export function ResetPassword() {
             </div>
             <input className="input" type={show ? "text" : "password"} placeholder="Confirm password" aria-label="Confirm password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
             <div className="row" style={{ gap: 16 }}>
-              <span className={"check" + (pw.length >= 6 ? " ok" : "")}>{pw.length >= 6 ? <I.CircleCheck size={16} /> : <I.Circle size={16} />} 6+ characters</span>
+              <span className={"check" + (pw.length >= 8 ? " ok" : "")}>{pw.length >= 8 ? <I.CircleCheck size={16} /> : <I.Circle size={16} />} 8+ characters</span>
               <span className={"check" + (pw && pw === pw2 ? " ok" : "")}>{pw && pw === pw2 ? <I.CircleCheck size={16} /> : <I.Circle size={16} />} Passwords match</span>
             </div>
             <button className="btn btn-primary" disabled={!ok}>Save password</button>

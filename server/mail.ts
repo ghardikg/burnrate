@@ -5,7 +5,9 @@ export const mailConfigured = !!transport;
 
 export async function sendMail(to: string, subject: string, text: string, link: string): Promise<void> {
   if (!transport) {
-    // Development: no mail server. Print the link so you can click it.
+    // Development only: no mail server, so print the link. Never in production, where it would put
+    // sign-in links in the logs.
+    if (process.env.NODE_ENV === "production") throw new Error("Email isn't configured (SMTP_URL).");
     console.log(`\n[mail] To: ${to}\n[mail] ${subject}\n[mail] ${link}\n`);
     return;
   }

@@ -18,6 +18,7 @@ import { CardPage } from "./pages/CardPage";
 import { Split } from "./pages/Split";
 import { Coach } from "./pages/Coach";
 import { Settings } from "./pages/Settings";
+import { Privacy } from "./pages/Privacy";
 import { Spinner } from "./ui";
 import { useEffect } from "react";
 
@@ -48,6 +49,7 @@ createRoot(document.getElementById("root")!).render(
         <Routes>
           <Route path="/signin" element={<SignInRoute />} />
           <Route path="/reset" element={<ResetPassword />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route element={<Gate><Layout /></Gate>}>
             <Route index element={<Home />} />
             <Route path="spending" element={<Spending />} />
